@@ -49,14 +49,15 @@ A claim is one sentence with at least one piece of evidence:
 
 - A quote that is not in the file is refused, so a claim cannot start from an invented quotation.
 - Pieces given together are needed together. Evidence added later with `add_support` is a separate leg: the claim stands while any leg does.
+- A number has to match whole: "limit is 50" does not count as found in "limit is 500" or "50.5".
 - A claim comes back by itself if its evidence does.
 - Two claims cannot hold each other up. Something has to touch the ground.
-- Two claims that cannot both be true can be put in dispute. Neither holds until a person settles it with `beotim settle C1 C2 --reason "..."`.
+- Two claims that cannot both be true can be put in dispute. Neither holds until a person settles it with `beotim settle C1 C2 --reason "..."`. To change the decision, dispute and settle them again.
 - `my_news` tells an agent which claims it has read or used have changed since it last asked.
 
 ## Documents that cite claims
 
-Agents are told to cite claims as `[C4]` in what they write. Then you can check a report the way you check links:
+Agents are told to cite claims as `[C4]` in what they write. Several fit in one mark: `[C1, C4]`. Then you can check a report the way you check links:
 
 ```bash
 beotim check report.md

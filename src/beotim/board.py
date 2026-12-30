@@ -14,7 +14,7 @@ from .evidence import EvidenceError, check_command, check_file, normalize, show,
 
 FOLDER = ".beotim"
 HOLDS, DISPUTED, FALLEN, RETRACTED = "holds", "disputed", "fallen", "retracted"
-CITE = re.compile(r"\[(C\d{1,9}(?:\s*,\s*C\d{1,9})*)\]")
+CITE = re.compile(r"\[(C\d{1,9}(?:\s*[,;]\s*C\d{1,9})*)\]")
 
 
 class BoardError(RuntimeError):
@@ -105,7 +105,9 @@ class Board:
         for c, r in claims.items():
             if r["retracted"] is not None:
                 out[c] = (RETRACTED, r["retracted"])
-        for d in db.execute("select * from dispute order by id"):
+        # Two claims can be disputed again later. Only the latest round counts.
+        latest = {frozenset((d["a"], d["b"])): d for d in db.execute("select * from dispute order by id")}
+        for d in sorted(latest.values(), key=lambda d: d["id"]):
             a, b = d["a"], d["b"]
             if d["winner"] is not None:
                 loser = b if d["winner"] == a else a
@@ -115,7 +117,7 @@ class Board:
                 out.setdefault(b, (DISPUTED, f"C{a} says otherwise: {d['reason']}"))
         # Rounds instead of recursion, so long chains are fine. A claim may only hold on claims already known to hold,
         # which also means that two claims cannot hold each other up.
-        files: dict[str, str | None] = {}
+        files: dict = {}
         left = [c for c in claims if c not in out]
         moved = True
         while moved:
@@ -139,7 +141,7 @@ class Board:
             return None if s and s[0] == HOLDS else f"it rests on C{d['claim']}, which {'is ' + s[0] if s and s[0] != FALLEN else 'has fallen'}"
         if i["kind"] == "file":
             if i["data"] not in files:
-                files[i["data"]] = check_file(self.root, d)
+                files[i["data"]] = check_file(self.root, d, files.setdefault("texts", {}))
             return files[i["data"]]
         if i["kind"] == "url":
             return None if date.today().isoformat() <= d["until"] else f"{d['url']} was only good until {d['until']}"
@@ -289,9 +291,9 @@ class Board:
         db.execute("insert or ignore into mark values (?, (select coalesce(max(id), 0) from event))", (agent,))
 
     def show(self, claim, reader: str | None = None) -> dict:
-        now = self.statuses()
         with self._db() as db:
             r = self._claim(db, claim)
+            now = self.statuses()  # after the claim was found, so that it is in there
             c = r["id"]
             legs = []
             for s in db.execute("select * from support where claim = ? order by id", (c,)).fetchall():
@@ -309,16 +311,18 @@ class Board:
 
     def search(self, query: str = "", limit: int = 10, least: float = 0.0, reader: str | None = None, only_holding: bool = False) -> list[dict]:
         """Claims that share words with the query, best first. An empty query lists the newest."""
-        now, want = self.statuses(), _words(query)
+        want = _words(query)
         with self._db() as db:
             scored = []
-            for r in db.execute("select * from claim order by id desc").fetchall():
+            rows = db.execute("select * from claim order by id desc").fetchall()
+            now = self.statuses()  # after reading the rows: another agent may post in between
+            for r in rows:
                 have = _words(r["text"])
                 score = len(want & have) / len(want) if want else 1.0
                 if (score > 0 and score >= least) and not (only_holding and now[r["id"]][0] != HOLDS):
                     scored.append((score, r))
             scored.sort(key=lambda x: -x[0])
-            hits = [r for _, r in scored[: max(1, min(limit, 100))]]
+            hits = [r for _, r in scored[: max(1, limit)]]
             if reader:
                 self._read(db, self._name(reader), [r["id"] for r in hits])
         return [{"id": f"C{r['id']}", "claim": r["text"], "status": now[r["id"]][0], "by": r["by"]} | ({"why": now[r["id"]][1]} if now[r["id"]][1] else {}) for r in hits]

@@ -12,6 +12,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 MAX_FILE = 20_000_000
+MAX_OUTPUT = 100_000_000
 MIN_QUOTE = 8
 KINDS = {"file": {"file", "quote"}, "command": {"command", "expect"}, "url": {"url", "quote", "good_for_days"}, "claim": {"claim"}}
 
@@ -22,6 +23,21 @@ class EvidenceError(ValueError):
 
 def squeeze(s: str) -> str:
     return " ".join(s.split())
+
+
+def find(text: str, quote: str) -> int:
+    """Where the quote is, or -1. Both must be squeezed. "limit is 50" is not found in "limit is 500", "50.5" or "50,000"."""
+    i = text.find(quote)
+    while i >= 0 and _cuts_a_number(text, quote, i):
+        i = text.find(quote, i + 1)
+    return i
+
+
+def _cuts_a_number(text: str, quote: str, i: int) -> bool:
+    before, after = text[max(0, i - 2) : i], text[i + len(quote) : i + len(quote) + 5]
+    if quote[-1].isdigit() and (re.match(r"\.?\d", after) or re.match(r",\d{3}(?!\d)", after) and re.search(r"(?<!\d)\d{1,3}$", quote)):
+        return True
+    return quote[0].isdigit() and bool(re.search(r"\d\.?$", before) or re.search(r"\d,$", before) and re.match(r"\d{3}(?!\d)", quote))
 
 
 def _text(d: dict, key: str, least: int = 1) -> str:
@@ -65,21 +81,24 @@ def inside(root: Path, name: str) -> Path:
     return p
 
 
-def check_file(root: Path, d: dict) -> str | None:
-    """None when the quote is still in the file, otherwise what is wrong."""
+def check_file(root: Path, d: dict, texts: dict[str, str] | None = None) -> str | None:
+    """None when the quote is still in the file, otherwise what is wrong. ``texts`` keeps files that were already read."""
+    texts = {} if texts is None else texts
     try:
-        p = inside(root, d["file"])
-        if p.stat().st_size > MAX_FILE:
-            return f"{d['file']} is too large to read"
-        text = p.read_text(encoding="utf-8")
+        if d["file"] not in texts:
+            p = inside(root, d["file"])
+            if p.stat().st_size > MAX_FILE:
+                return f"{d['file']} is too large to read"
+            texts[d["file"]] = squeeze(p.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return f"{d['file']} no longer exists"
     except (OSError, EvidenceError):
         return f"{d['file']} cannot be read"
     except UnicodeDecodeError:
         return f"{d['file']} is not a UTF-8 text file"
-    if squeeze(d["quote"]) not in squeeze(text):
-        return f"{d['file']} no longer says: {squeeze(d['quote'])[:120]}"
+    quote, text = squeeze(d["quote"]), texts[d["file"]]
+    if find(text, quote) < 0:
+        return f"{d['file']} no longer says: {quote[:120]}" + (" (only as part of a longer number)" if quote in text else "")
     return None
 
 
@@ -92,10 +111,10 @@ def line_of(root: Path, d: dict) -> int | None:
     want = squeeze(d["quote"])
     span = d["quote"].count("\n") + 1
     for i in range(len(lines)):
-        if squeeze(lines[i]) and want in squeeze("\n".join(lines[i : i + span])):
+        if squeeze(lines[i]) and find(squeeze("\n".join(lines[i : i + span])), want) >= 0:
             return i + 1
     for i in range(len(lines)):
-        if squeeze(lines[i]) and squeeze("\n".join(lines[i : i + 40])).find(want) in range(len(squeeze(lines[i]))):
+        if squeeze(lines[i]) and find(squeeze("\n".join(lines[i : i + 40])), want) in range(len(squeeze(lines[i]))):
             return i + 1
     return None
 
@@ -106,10 +125,17 @@ def check_command(root: Path, d: dict, timeout: int = 120) -> str | None:
     group = {} if os.name == "nt" else {"start_new_session": True}
     with tempfile.TemporaryFile() as out:
         p = subprocess.Popen(d["command"], shell=True, cwd=root, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **group)
+        code = wrong = None
         try:
-            code = p.wait(timeout)
-        except subprocess.TimeoutExpired:
-            code = None
+            while code is None and wrong is None:
+                left = start + timeout - time.monotonic()
+                try:
+                    code = p.wait(max(0.0, min(0.2, left)))
+                except subprocess.TimeoutExpired:
+                    if os.fstat(out.fileno()).st_size > MAX_OUTPUT:
+                        wrong = f"the command printed more than {MAX_OUTPUT // 1_000_000} MB and was stopped"
+                    elif left <= 0.2:
+                        wrong = f"the command did not finish in {timeout} s"
         finally:
             if os.name == "nt":
                 if p.poll() is None:
@@ -122,9 +148,9 @@ def check_command(root: Path, d: dict, timeout: int = 120) -> str | None:
             p.wait()
         out.seek(0)
         text = out.read(MAX_FILE).decode("utf-8", "replace")
-    if code is None:
-        return f"the command did not finish in {timeout} s"
-    if squeeze(d["expect"]) not in squeeze(text):
+    if wrong:
+        return wrong
+    if find(squeeze(text), squeeze(d["expect"])) < 0:
         return f"the command now prints: {squeeze(text)[-160:] or 'nothing'} (exit {code}, {time.monotonic() - start:.1f} s)"
     return None
 

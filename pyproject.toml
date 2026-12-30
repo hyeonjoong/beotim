@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "beotim"
-version = "0.1.0"
+version = "0.1.1"
 description = "Shared claims for AI agents that fall when their evidence does."
 readme = "README.md"
 license = "MIT"

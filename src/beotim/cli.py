@@ -46,7 +46,7 @@ def main(argv=None) -> int:
     evidence(cmd("support", "add independent evidence to a claim", True))
     p = cmd("list", "list claims, newest first")
     p.add_argument("query", nargs="?", default="")
-    p.add_argument("--all", action="store_true", help="show more than 30")
+    p.add_argument("--all", action="store_true", help="show all, not only the newest 30")
     cmd("show", "show one claim with its evidence", True)
     cmd("retract", "take a claim back", True).add_argument("--reason", required=True)
     p = cmd("dispute", "mark two claims that cannot both be true", True)
@@ -93,7 +93,7 @@ def go(a) -> int:
     elif a.cmd == "support":
         print(_line(b.support(a.claim, _evidence(a), a.by)))
     elif a.cmd == "list":
-        for c in b.search(a.query, limit=100 if a.all else 30):
+        for c in b.search(a.query, limit=sys.maxsize if a.all else 30):
             print(_line(c))
     elif a.cmd == "show":
         print(json.dumps(b.show(a.claim), indent=2, ensure_ascii=False))
@@ -107,13 +107,17 @@ def go(a) -> int:
         print(_line(b.show(a.loser)))
     elif a.cmd == "recheck":
         print(f"Ran {b.recheck()} commands.")
-        for c in b.search(limit=100):
+        for c in b.search(limit=sys.maxsize):
             if c["status"] != HOLDS:
                 print(_line(c))
     elif a.cmd == "check":
         bad = n = 0
         for f in a.files:
-            for c in b.cited(f.read_text(encoding="utf-8")):
+            try:
+                text = f.read_text(encoding="utf-8")
+            except UnicodeDecodeError as e:
+                raise BoardError(f"{f} is not a UTF-8 text file.") from e
+            for c in b.cited(text):
                 n += 1
                 if c["status"] != HOLDS:
                     bad += 1
