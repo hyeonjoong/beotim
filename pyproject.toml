@@ -1,0 +1,36 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "beotim"
+version = "0.1.0"
+description = "Shared claims for AI agents that fall when their evidence does."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Hyeon-Joong Kim" }]
+requires-python = ">=3.11"
+dependencies = []
+keywords = ["agents", "mcp", "multi-agent", "provenance", "shared-memory", "truth-maintenance"]
+classifiers = ["Intended Audience :: Developers", "Programming Language :: Python :: 3", "Topic :: Software Development"]
+
+[project.optional-dependencies]
+mcp = ["mcp>=2.4,<3"]
+test = ["beotim[mcp]", "pytest>=8", "pytest-xdist>=3"]
+
+[project.scripts]
+beotim = "beotim.cli:main"
+
+[project.urls]
+Source = "https://github.com/hyeonjoong/beotim"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "docs", "README.md", "README.ko.md", "CHANGELOG.md", "LICENSE"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 220
+lint.select = ["E", "F", "I", "B", "UP", "W"]
